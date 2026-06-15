@@ -1,0 +1,13 @@
+# run artifacts
+output/
+runs/
+datasets/
+*.zip
+
+# stock pretrained checkpoints downloaded by ultralytics (the fine-tuned
+# pool model models/best.pt IS committed so the repo works out of the box)
+/yolov8*.pt
+/yolo*.pt
+
+__pycache__/
+*.pyc
