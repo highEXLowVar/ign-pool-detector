@@ -1,124 +1,41 @@
-# 🏊 IGN Pool Detector
+# Mapping swimming pools in French aerial photographs
 
-Map the swimming pools of any French city from official aerial imagery.
+A local business that sells pool-cleaning robots wanted to know which neighbourhoods were worth advertising in. I built a detector that takes a French commune name or postcode and marks likely pools on a map. The report includes the aerial photograph behind each detection so the business can check what the model found.
 
-Originally built for a local pool-maintenance business that wanted to know
-which neighbourhoods to focus on: give the pipeline a commune name or
-postcode and it downloads IGN orthophotos, runs a fine-tuned YOLOv8 model,
-and produces a market map of every pool in town: an interactive map, an
-HTML report, and a CSV (locations resolved against the open cadastre and
-national address base).
+## Training and testing
 
-Everything runs on official French open data, and the output contains
-nothing that isn't already public. No personal data is touched.
+I trained a YOLOv8s detector on about 4,600 pool examples. For most of the labels, I took swimming pool outlines from OpenStreetMap and projected them onto aerial photographs from IGN, the French national mapping agency. The training images then came from the same source as the photographs the detector would search.
 
-**No setup beyond `pip install`.** The trained model is included in the
-repo and the imagery/geocoding services are free French open-data APIs that
-require no account or key.
+I kept Sainte-Hélène in Gironde out of training. At the default confidence threshold of 0.45, the detector found about 87% of the pools mapped in OpenStreetMap there. The [evaluation script](scripts/check_osm_recall.py) counts a mapped pool as found if a detection lies within 20 metres of its centre. That measures recall against a mapped list in one commune. It does not tell me how many of the other detections are pools: some are absent from OpenStreetMap and some may be false positives.
 
-## Quickstart
+The trained weights are in `models/best.pt`. [TRAINING.md](TRAINING.md) describes how to build labels and retrain the model.
+
+## Run a scan
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/highEXLowVar/ign-pool-detector.git
 cd ign-pool-detector
-pip install -r requirements.txt
-
-# Always dry-run first to see how big the job is:
+python -m pip install -r requirements.txt
 python main.py "Biarritz" --dry-run
-
 python main.py "Biarritz"
 ```
 
-Outputs land in `output/`:
+The dry run looks up the commune boundary and nearby buildings, then reports the number of image tiles without downloading the photographs. By default the scan skips tiles away from buildings. Use `--no-building-filter` to include them, or `--max-tiles 100` for a small test. `python main.py --help` lists the other options. Downloaded images stay in `output/tiles/` for later runs. Keep the request delays in place when using the public services.
 
-| File | Contents |
+## Reading the results
+
+Open `output/map.html` for the distribution across the commune, or `output/report.html` to inspect individual photographs with the detected pools outlined. The CSV at `output/detections.csv` contains the coordinates, confidence score, source image and address match for each detection. The detector keeps the higher-scoring result when two detections fall within 15 metres of one another. This removes duplicates at tile edges, but can also merge two pools close together.
+
+A pool is often nearer a neighbour's address point than its own. The address lookup checks whether one of the nearby points in the Base Adresse Nationale falls inside the same cadastral parcel as the detection. `Address_Method` records what happened:
+
+| Value | Meaning |
 |---|---|
-| `detections.csv` | City, Postcode, Detected_Address, Latitude, Longitude, Confidence_Score, Image_Filename, Address_Method |
-| `map.html` | Interactive map, one pin per pool over IGN imagery, coloured by confidence |
-| `report.html` | Each detection's image crop (pool boxed in red) next to its address |
-| `tiles/` | Raw imagery cache (re-runs are free; delete to reclaim disk) |
+| `parcel` | An address point falls on the same parcel. |
+| `nearest` | No same-parcel match was available. The nearest point may belong to a neighbour. |
+| `none` | The lookup returned no address. |
 
-A GPU makes inference ~10x faster but is optional. CPU works fine for
-small communes. Typical runtime for a mid-size commune: 5 to 15 minutes,
-dominated by polite-rate imagery download.
+The map describes what was visible when the area was photographed. A pool built since then will be missing; an indoor pool or one hidden by trees may never be visible from above. I would use the map to compare neighbourhoods rather than treat a pin as proof that a particular household owns a pool.
 
-## How it works
+## Sources and licence
 
-```
-city name ──► Nominatim ──► commune polygon
-                                │ clip + BD TOPO building filter
-                                ▼            (skips ~90% of rural tiles)
-                       z19 tile grid ──► IGN WMTS orthophotos (~30 cm/px)
-                                │
-                                ▼
-                       YOLOv8 inference ──► dedupe across tile boundaries
-                                │
-                                ▼
-                 cadastral parcel lookup (IGN apicarto)
-                                │
-                                ▼
-            BAN address *inside the pool's parcel* ──► CSV / map / report
-```
-
-Everything runs against official French open services: IGN Géoplateforme
-(imagery, building footprints, cadastre) and the Base Adresse Nationale.
-Requests are rate-limited with delays and retry/backoff baked in, so please
-keep them that way.
-
-## The model
-
-`models/best.pt` is YOLOv8s fine-tuned on ~4,600 pool instances, most of
-them **auto-labeled**: OpenStreetMap `leisure=swimming_pool` polygons
-projected onto the same IGN tiles the detector sees at inference
-(`build_osm_dataset.py`). Measured on a held-out commune never used in
-training (Sainte-Hélène, Gironde): **~87% recall against OSM ground truth**
-at the default confidence threshold of 0.45, with high precision down to
-the threshold.
-
-Want better recall in your region, or a fresh model? The training loop is
-fully automated. See [TRAINING.md](TRAINING.md). Pick a couple of
-well-OSM-mapped communes near yours, run `build_osm_dataset.py`, train,
-done (~2 h on a modest GPU).
-
-## CLI options
-
-```
-python main.py <city-or-postcode>
-  --dry-run        only report grid size, download nothing
-  --conf 0.45      detection confidence threshold
-  --strict-city    drop detections in neighbouring communes (border tiles)
-  --no-clip        scan the full bounding box, not just the commune polygon
-  --max-tiles N    cap tile count (for testing)
-  --delay 0.2      per-worker seconds between tile downloads
-  --zoom 19        tile zoom level
-```
-
-`regeocode.py "<city>"` re-runs addressing + reports on an existing
-`detections.csv` without re-downloading or re-detecting. `scripts/` holds
-diagnostic tools (recall measurement vs OSM, scale analysis, etc.).
-
-## Accuracy caveats
-
-- **Addresses**: `Address_Method` = `parcel` means the address point sits in
-  the same cadastral parcel as the pool (reliable); `nearest` is a fallback
-  that can name a neighbour; `none` means no address nearby.
-- IGN orthophotos are 1 to 3 years old depending on the département, so
-  pools built since won't appear, and demolished ones will.
-- Indoor pools, fully covered pools, and pools under dense trees are missed.
-- Nominatim bbox→polygon matching occasionally includes border slivers of
-  neighbouring communes; use `--strict-city` if that matters to you.
-
-## Data licenses & responsible use
-
-- Imagery, buildings, cadastre: IGN Géoplateforme, Licence Ouverte 2.0.
-- Addresses: Base Adresse Nationale, Licence Ouverte 2.0.
-- Training labels derived from © OpenStreetMap contributors (ODbL).
-- Code: MIT.
-
-Designed for GDPR compatibility: the output contains only what is visible
-on public aerial imagery plus already-public address points. No names, no
-contact details, no personal data of any kind is collected or inferred.
-Intended for legitimate uses like market analysis by pool-service
-businesses. You remain responsible for using the results lawfully (GDPR or
-otherwise) in your jurisdiction. Be kind to the public APIs: the built-in
-rate limits exist on purpose.
+IGN supplies the aerial imagery, building footprints and cadastral parcels. Address points come from the Base Adresse Nationale. The commune lookup uses Nominatim, and the training outlines come from © OpenStreetMap contributors (ODbL). The [MIT licence](LICENSE) covers the code.
