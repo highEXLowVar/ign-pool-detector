@@ -6,7 +6,7 @@ A local business that sells pool-cleaning robots wanted to know which neighbourh
 
 I trained a YOLOv8s detector on about 4,600 pool examples. For most of the labels, I took swimming pool outlines from OpenStreetMap and projected them onto aerial photographs from IGN, the French national mapping agency. The training images then came from the same source as the photographs the detector would search.
 
-I kept Sainte-Hélène in Gironde out of training. At the default confidence threshold of 0.45, the detector found about 87% of the pools mapped in OpenStreetMap there. The [evaluation script](scripts/check_osm_recall.py) counts a mapped pool as found if a detection lies within 20 metres of its centre. That measures recall against a mapped list in one commune. It does not tell me how many of the other detections are pools: some are absent from OpenStreetMap and some may be false positives.
+I tested the detector in a French commune I had left out of training. At the default confidence threshold of 0.45, it found about 87% of the pools mapped in OpenStreetMap there. The [evaluation script](scripts/check_osm_recall.py) counts a mapped pool as found if a detection lies within 20 metres of its centre. That measures recall against a mapped list in one commune. It does not tell me how many of the other detections are pools: some are absent from OpenStreetMap and some may be false positives.
 
 The trained weights are in `models/best.pt`. [TRAINING.md](TRAINING.md) describes how to build labels and retrain the model.
 
